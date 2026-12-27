@@ -69,7 +69,7 @@ export async function listCategories(db: SQLiteDatabase, opts: { type?: TxType; 
   if (!opts.includeArchived) where.push('archived = 0');
   const rows = await db.getAllAsync<CategoryRow>(
     `SELECT id, name, type, icon, color, archived, sort FROM categories ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY sort, id`,
-    args
+    ...args
   );
   return rows.map(toCategory);
 }
@@ -167,7 +167,7 @@ export async function queryTransactions(db: SQLiteDatabase, f: TxFilter = {}): P
   const { sql, args } = buildWhere(f);
   const order = f.sortBy === 'amount' ? 't.amount_cents DESC, t.date DESC, t.id DESC' : 't.date DESC, t.id DESC';
   const lim = f.limit ? ` LIMIT ${Math.trunc(f.limit)} OFFSET ${Math.trunc(f.offset ?? 0)}` : '';
-  return db.getAllAsync<Tx>(`${TX_SELECT} ${sql} ORDER BY ${order}${lim}`, args);
+  return db.getAllAsync<Tx>(`${TX_SELECT} ${sql} ORDER BY ${order}${lim}`, ...args);
 }
 
 export async function sumTransactions(db: SQLiteDatabase, f: TxFilter = {}): Promise<{ incomeCents: number; expenseCents: number; count: number }> {
@@ -177,7 +177,7 @@ export async function sumTransactions(db: SQLiteDatabase, f: TxFilter = {}): Pro
             SUM(CASE WHEN t.type = 'expense' THEN t.amount_cents END) AS exp,
             COUNT(*) AS n
      FROM transactions t JOIN categories c ON c.id = t.category_id ${sql}`,
-    args
+    ...args
   );
   return { incomeCents: row?.inc ?? 0, expenseCents: row?.exp ?? 0, count: row?.n ?? 0 };
 }
