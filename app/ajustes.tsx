@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { Alert, Share, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { exportCsv } from '../src/db/repo';
+import { exportCsv, listGoals } from '../src/db/repo';
+import { useQuery } from '../src/state/data';
 import { useActions } from '../src/state/actions';
 import { useApp } from '../src/state/settings';
 import { CURRENCIES, centsToInput, parseAmount } from '../src/lib/money';
@@ -40,6 +41,8 @@ export default function Ajustes() {
   const [initial, setInitial] = useState(settings.initialBalanceCents ? centsToInput(settings.initialBalanceCents) : '');
   const [initialMsg, setInitialMsg] = useState<{ text: string; ok: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  const goalsQ = useQuery(listGoals, []);
+  const roundGoals = (goalsQ.data ?? []).filter((g) => !g.completedAt);
   const [aiReady, setAiReady] = useState<boolean | null>(null);
   const [aiProgress, setAiProgress] = useState<number | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
@@ -156,6 +159,21 @@ export default function Ajustes() {
       <SectionTitle title="Categorías" />
       <Card padded={false} style={{ paddingHorizontal: 16 }}>
         <RowItem icon="shape-outline" title="Gestionar categorías" hint="Crea, edita o archiva las de gastos e ingresos" onPress={() => router.push('/categorias')} />
+      </Card>
+
+      <SectionTitle title="Redondeo para ahorrar" />
+      <Card style={{ gap: 12 }}>
+        <Text variant="small" muted>Cada gasto se redondea al euro siguiente y la diferencia se aparta sola en el objetivo que elijas. Por ejemplo, un café de 1,30 € aparta 0,70 €.</Text>
+        {roundGoals.length === 0 ? (
+          <Text variant="caption" faint>Crea primero un objetivo en la pestaña Ahorros.</Text>
+        ) : (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            <Chip label="Desactivado" active={!settings.roundupGoalId} onPress={() => update({ roundupGoalId: 0 })} />
+            {roundGoals.map((g) => (
+              <Chip key={g.id} label={g.name} active={settings.roundupGoalId === g.id} onPress={() => update({ roundupGoalId: g.id })} />
+            ))}
+          </View>
+        )}
       </Card>
 
       <SectionTitle title="IA en el móvil" />

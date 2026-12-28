@@ -78,6 +78,8 @@ export interface Settings {
   initialBalanceCents: number;
   haptics: boolean;
   onboarded: boolean;
+  /** Objetivo que recibe el redondeo de cada gasto; 0 = desactivado. */
+  roundupGoalId: number;
 }
 
 export interface MonthTotals {
@@ -101,4 +103,36 @@ export interface BalanceBreakdown {
   expenseCents: number;
   savedCents: number;
   availableCents: number;
+}
+
+export type DebtDirection = 'owed_to_me' | 'i_owe';
+
+export interface Debt {
+  id: number;
+  person: string;
+  direction: DebtDirection;
+  amountCents: number;
+  note: string;
+  due: string | null;
+  createdAt: string;
+  paidCents: number;
+}
+
+export interface DebtPayment {
+  id: number;
+  debtId: number;
+  amountCents: number;
+  date: string;
+}
+
+export interface Template {
+  id: number;
+  name: string;
+  type: TxType;
+  amountCents: number | null;
+  categoryId: number;
+  note: string;
+  categoryName: string;
+  categoryIcon: string;
+  categoryColor: string;
 }

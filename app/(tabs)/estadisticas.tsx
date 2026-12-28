@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { View } from 'react-native';
+import { useRouter } from 'expo-router';
 import { AreaChart } from '../../src/charts/AreaChart';
 import { BarChart } from '../../src/charts/BarChart';
 import { Donut } from '../../src/charts/Donut';
@@ -11,7 +12,7 @@ import { percent } from '../../src/lib/money';
 import { Icon } from '../../src/ui/Icon';
 import { Screen } from '../../src/ui/Screen';
 import { CategoryBadge } from '../../src/ui/TxRow';
-import { Card, Chip, EmptyState, ErrorNote, FadeIn, PressScale, SectionTitle, Segmented, Text } from '../../src/ui/primitives';
+import { Button, Card, Chip, EmptyState, ErrorNote, FadeIn, PressScale, SectionTitle, Segmented, Text } from '../../src/ui/primitives';
 import type { TxType } from '../../src/db/types';
 
 function Delta({ pct, goodWhenUp }: { pct: number | null; goodWhenUp: boolean }) {
@@ -29,6 +30,7 @@ function Delta({ pct, goodWhenUp }: { pct: number | null; goodWhenUp: boolean })
 }
 
 export default function Estadisticas() {
+  const router = useRouter();
   const { theme, money } = useApp();
   const [months, setMonths] = useState(6);
   const [sel, setSel] = useState<number | null>(null);
@@ -168,6 +170,11 @@ export default function Estadisticas() {
                 </View>
               ) : null}
             </Card>
+          </FadeIn>
+          <FadeIn delay={260}>
+            <View style={{ marginTop: 16 }}>
+              <Button label="Comparar meses o años" icon="swap-horizontal" variant="secondary" onPress={() => router.push('/comparar')} />
+            </View>
           </FadeIn>
         </>
       ) : null}

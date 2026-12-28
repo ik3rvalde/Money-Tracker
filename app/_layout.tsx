@@ -54,6 +54,10 @@ function Shell() {
         <Stack.Screen name="(tabs)" options={{ animation: 'none' }} />
         <Stack.Screen name="bienvenida" options={{ animation: 'fade', gestureEnabled: false }} />
         <Stack.Screen name="movimiento" options={modal} />
+        <Stack.Screen name="deuda" options={modal} />
+        <Stack.Screen name="deudas" />
+        <Stack.Screen name="deuda-detalle" />
+        <Stack.Screen name="comparar" />
         <Stack.Screen name="presupuesto" options={modal} />
         <Stack.Screen name="meta" options={modal} />
         <Stack.Screen name="categoria" options={modal} />

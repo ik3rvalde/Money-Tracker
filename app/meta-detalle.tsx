@@ -129,7 +129,7 @@ export default function MetaDetalle() {
             <View key={e.id} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 12, gap: 12, borderTopWidth: i ? 1 : 0, borderTopColor: theme.border }}>
               <Icon name={e.amountCents > 0 ? 'arrow-down-bold-circle-outline' : 'arrow-up-bold-circle-outline'} size={22} color={e.amountCents > 0 ? theme.income : theme.warning} />
               <View style={{ flex: 1 }}>
-                <Text variant="small">{e.amountCents > 0 ? 'Aportación' : 'Retirada'}</Text>
+                <Text variant="small">{e.note.startsWith('redondeo') ? 'Redondeo' : e.amountCents > 0 ? 'Aportación' : 'Retirada'}</Text>
                 <Text variant="caption" muted>{relativeDayLabel(e.date)}</Text>
               </View>
               <Text variant="amount" color={e.amountCents > 0 ? theme.income : theme.warning}>{money(e.amountCents, { sign: true })}</Text>

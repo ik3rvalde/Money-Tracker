@@ -7,6 +7,10 @@ import type {
   BudgetStatus,
   Category,
   CategoryTotal,
+  Debt,
+  DebtDirection,
+  DebtPayment,
+  Template,
   Goal,
   GoalEntry,
   GoalStatus,
@@ -26,6 +30,7 @@ export const DEFAULT_SETTINGS: Settings = {
   initialBalanceCents: 0,
   haptics: true,
   onboarded: false,
+  roundupGoalId: 0,
 };
 
 export async function getSettings(db: SQLiteDatabase): Promise<Settings> {
@@ -39,6 +44,7 @@ export async function getSettings(db: SQLiteDatabase): Promise<Settings> {
     initialBalanceCents: Number.isFinite(initial) ? Math.trunc(initial) : 0,
     haptics: m.get('haptics') !== '0',
     onboarded: m.get('onboarded') === '1',
+    roundupGoalId: Number.isFinite(Number(m.get('roundupGoalId'))) ? Math.trunc(Number(m.get('roundupGoalId'))) : 0,
   };
 }
 
@@ -104,6 +110,7 @@ export async function saveCategory(
 
 /** Elimina la categoría si nunca se ha usado; si tiene movimientos o presupuesto, la archiva para no perder el historial. */
 export async function removeCategory(db: SQLiteDatabase, id: number): Promise<'deleted' | 'archived'> {
+  await db.runAsync('DELETE FROM templates WHERE category_id = ?', [id]);
   const used = await db.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM transactions WHERE category_id = ?', [id]);
   if ((used?.n ?? 0) > 0) {
     await db.runAsync('UPDATE categories SET archived = 1 WHERE id = ?', [id]);
@@ -216,16 +223,66 @@ export async function saveTransaction(db: SQLiteDatabase, input: TxInput): Promi
       input.id,
     ]);
     if (res.changes === 0) throw new AppError('Este movimiento ya no existe.');
+    await syncRoundup(db, input.id, input.type, cents, date);
     return input.id;
   }
   const res = await db.runAsync(
     'INSERT INTO transactions (type, amount_cents, category_id, note, date, created_at) VALUES (?, ?, ?, ?, ?, ?)',
     [input.type, cents, input.categoryId, note, date, new Date().toISOString()]
   );
+  await syncRoundup(db, res.lastInsertRowId, input.type, cents, date);
   return res.lastInsertRowId;
 }
 
+// ───────────────────────── Redondeo ─────────────────────────
+
+const roundupNote = (txId: number) => `redondeo:${txId}`;
+
+async function dropRoundup(db: SQLiteDatabase, txId: number): Promise<void> {
+  const goals = await db.getAllAsync<{ goal_id: number }>('SELECT DISTINCT goal_id FROM goal_entries WHERE note = ?', [roundupNote(txId)]);
+  if (goals.length === 0) return;
+  await db.runAsync('DELETE FROM goal_entries WHERE note = ?', [roundupNote(txId)]);
+  for (const g of goals) await refreshGoalCompletion(db, g.goal_id);
+}
+
+/** Cada gasto se redondea al euro siguiente y la diferencia se aparta en el objetivo elegido. Nunca bloquea el guardado. */
+async function syncRoundup(db: SQLiteDatabase, txId: number, type: TxType, cents: number, date: string): Promise<void> {
+  try {
+    await dropRoundup(db, txId);
+    if (type !== 'expense') return;
+    const s = await getSettings(db);
+    if (!s.roundupGoalId) return;
+    const rest = (100 - (cents % 100)) % 100;
+    if (rest === 0) return;
+    const g = await getGoal(db, s.roundupGoalId);
+    if (!g || g.completedAt) return;
+    const bal = await getBalance(db);
+    if (rest > bal.availableCents) return;
+    await db.runAsync('INSERT INTO goal_entries (goal_id, amount_cents, date, note) VALUES (?, ?, ?, ?)', [g.id, rest, date, roundupNote(txId)]);
+    await refreshGoalCompletion(db, g.id);
+  } catch {
+    // El redondeo es un extra: si algo falla, el movimiento ya está guardado.
+  }
+}
+
+/** Avisa si un gasto es mucho mayor de lo habitual en su categoría (útil para cazar un cero de más). */
+export async function unusualSpend(
+  db: SQLiteDatabase,
+  p: { categoryId: number; cents: number; excludeId?: number }
+): Promise<{ avgCents: number; factor: number } | null> {
+  const from = monthStart(shiftMonth(todayISO().slice(0, 7), -6));
+  const r = await db.getFirstAsync<{ n: number; a: number | null }>(
+    `SELECT COUNT(*) AS n, AVG(amount_cents) AS a FROM transactions WHERE category_id = ? AND type = 'expense' AND date >= ? AND id <> ?`,
+    [p.categoryId, from, p.excludeId ?? -1]
+  );
+  if (!r || r.n < 4 || !r.a) return null;
+  const factor = p.cents / r.a;
+  if (factor < 2.5 || p.cents - r.a < 1000) return null;
+  return { avgCents: Math.round(r.a), factor };
+}
+
 export async function deleteTransaction(db: SQLiteDatabase, id: number): Promise<void> {
+  await dropRoundup(db, id);
   await db.runAsync('DELETE FROM transactions WHERE id = ?', [id]);
 }
 
@@ -452,6 +509,105 @@ export async function savedInMonth(db: SQLiteDatabase, ym: string): Promise<numb
   return r?.s ?? 0;
 }
 
+// ───────────────────────── Deudas y préstamos ─────────────────────────
+// Son un recordatorio aparte: no mueven el saldo disponible.
+
+const DEBT_SELECT = `
+  SELECT d.id, d.person, d.direction, d.amount_cents AS amountCents, d.note, d.due, d.created_at AS createdAt,
+         COALESCE((SELECT SUM(p.amount_cents) FROM debt_payments p WHERE p.debt_id = d.id), 0) AS paidCents
+  FROM debts d`;
+
+export async function listDebts(db: SQLiteDatabase): Promise<Debt[]> {
+  return db.getAllAsync<Debt>(`${DEBT_SELECT} ORDER BY (paidCents >= amountCents), d.id DESC`);
+}
+
+export async function getDebt(db: SQLiteDatabase, id: number): Promise<Debt | null> {
+  return db.getFirstAsync<Debt>(`${DEBT_SELECT} WHERE d.id = ?`, [id]);
+}
+
+export async function saveDebt(
+  db: SQLiteDatabase,
+  input: { id?: number; person: string; direction: DebtDirection; amount: string; note: string; due: string | null }
+): Promise<number> {
+  const person = requireName(input.person, 'El nombre de la persona', 30);
+  const cents = requireAmount(input.amount);
+  const due = input.due ? requireDate(input.due, 'La fecha límite') : null;
+  const note = cleanNote(input.note);
+  if (input.direction !== 'owed_to_me' && input.direction !== 'i_owe') throw new AppError('Elige si te deben o debes.');
+  if (input.id) {
+    const d = await getDebt(db, input.id);
+    if (!d) throw new AppError('Esta deuda ya no existe.');
+    if (cents < d.paidCents) throw new AppError('La cantidad no puede ser menor que lo ya pagado.');
+    await db.runAsync('UPDATE debts SET person = ?, direction = ?, amount_cents = ?, note = ?, due = ? WHERE id = ?', [person, input.direction, cents, note, due, input.id]);
+    return input.id;
+  }
+  const res = await db.runAsync('INSERT INTO debts (person, direction, amount_cents, note, due, created_at) VALUES (?, ?, ?, ?, ?, ?)', [
+    person,
+    input.direction,
+    cents,
+    note,
+    due,
+    new Date().toISOString(),
+  ]);
+  return res.lastInsertRowId;
+}
+
+export async function deleteDebt(db: SQLiteDatabase, id: number): Promise<void> {
+  await db.runAsync('DELETE FROM debts WHERE id = ?', [id]);
+}
+
+export async function listDebtPayments(db: SQLiteDatabase, debtId: number): Promise<DebtPayment[]> {
+  return db.getAllAsync<DebtPayment>('SELECT id, debt_id AS debtId, amount_cents AS amountCents, date FROM debt_payments WHERE debt_id = ? ORDER BY date DESC, id DESC', [debtId]);
+}
+
+export async function addDebtPayment(db: SQLiteDatabase, debtId: number, amount: string, date: string = todayISO()): Promise<void> {
+  const cents = requireAmount(amount);
+  const d = await getDebt(db, debtId);
+  if (!d) throw new AppError('Esta deuda ya no existe.');
+  if (cents > d.amountCents - d.paidCents) throw new AppError('Es más de lo que queda por pagar.');
+  await db.runAsync('INSERT INTO debt_payments (debt_id, amount_cents, date) VALUES (?, ?, ?)', [debtId, cents, requireDate(date)]);
+}
+
+export async function deleteDebtPayment(db: SQLiteDatabase, id: number): Promise<void> {
+  await db.runAsync('DELETE FROM debt_payments WHERE id = ?', [id]);
+}
+
+// ───────────────────────── Plantillas ─────────────────────────
+
+export async function listTemplates(db: SQLiteDatabase): Promise<Template[]> {
+  return db.getAllAsync<Template>(
+    `SELECT t.id, t.name, t.type, t.amount_cents AS amountCents, t.category_id AS categoryId, t.note,
+            c.name AS categoryName, c.icon AS categoryIcon, c.color AS categoryColor
+     FROM templates t JOIN categories c ON c.id = t.category_id
+     WHERE c.archived = 0 ORDER BY t.id DESC`
+  );
+}
+
+export async function saveTemplate(
+  db: SQLiteDatabase,
+  input: { name: string; type: TxType; amount: string; categoryId: number | null; note: string }
+): Promise<number> {
+  const name = requireName(input.name, 'El nombre de la plantilla', 24);
+  if (input.categoryId === null) throw new AppError('Elige una categoría.');
+  const cat = await db.getFirstAsync<{ type: TxType }>('SELECT type FROM categories WHERE id = ? AND archived = 0', [input.categoryId]);
+  if (!cat || cat.type !== input.type) throw new AppError('La categoría no corresponde al tipo de movimiento.');
+  const cents = input.amount.trim() === '' ? null : requireAmount(input.amount);
+  const dup = await db.getFirstAsync<{ id: number }>('SELECT id FROM templates WHERE lower(name) = lower(?)', [name]);
+  if (dup) throw new AppError('Ya tienes una plantilla con ese nombre.');
+  const res = await db.runAsync('INSERT INTO templates (name, type, amount_cents, category_id, note) VALUES (?, ?, ?, ?, ?)', [
+    name,
+    input.type,
+    cents,
+    input.categoryId,
+    cleanNote(input.note),
+  ]);
+  return res.lastInsertRowId;
+}
+
+export async function deleteTemplate(db: SQLiteDatabase, id: number): Promise<void> {
+  await db.runAsync('DELETE FROM templates WHERE id = ?', [id]);
+}
+
 // ───────────────────────── Datos ─────────────────────────
 
 export async function countTransactions(db: SQLiteDatabase): Promise<number> {
@@ -462,6 +618,9 @@ export async function countTransactions(db: SQLiteDatabase): Promise<number> {
 /** Borra movimientos, presupuestos y objetivos. Mantiene categorías y ajustes. */
 export async function wipeData(db: SQLiteDatabase): Promise<void> {
   await db.withExclusiveTransactionAsync(async (tx) => {
+    await tx.runAsync('DELETE FROM debt_payments');
+    await tx.runAsync('DELETE FROM debts');
+    await tx.runAsync('DELETE FROM templates');
     await tx.runAsync('DELETE FROM goal_entries');
     await tx.runAsync('DELETE FROM goals');
     await tx.runAsync('DELETE FROM budgets');

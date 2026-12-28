@@ -78,6 +78,33 @@ const MIGRATIONS: string[][] = [
        value TEXT NOT NULL
      )`,
   ],
+  // v2: deudas y préstamos, plantillas de movimientos
+  [
+    `CREATE TABLE debts (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       person TEXT NOT NULL,
+       direction TEXT NOT NULL CHECK (direction IN ('owed_to_me','i_owe')),
+       amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+       note TEXT NOT NULL DEFAULT '',
+       due TEXT,
+       created_at TEXT NOT NULL
+     )`,
+    `CREATE TABLE debt_payments (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       debt_id INTEGER NOT NULL REFERENCES debts(id) ON DELETE CASCADE,
+       amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+       date TEXT NOT NULL
+     )`,
+    `CREATE INDEX idx_debt_payments_debt ON debt_payments(debt_id)`,
+    `CREATE TABLE templates (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       name TEXT NOT NULL,
+       type TEXT NOT NULL CHECK (type IN ('income','expense')),
+       amount_cents INTEGER,
+       category_id INTEGER NOT NULL REFERENCES categories(id),
+       note TEXT NOT NULL DEFAULT ''
+     )`,
+  ],
 ];
 
 /**

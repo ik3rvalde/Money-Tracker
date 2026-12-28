@@ -1,17 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, TextInput, View } from 'react-native';
+import { Alert, Pressable, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { getTransaction, listCategories } from '../src/db/repo';
+import { getTransaction, listCategories, listTemplates, unusualSpend } from '../src/db/repo';
 import type { TxType } from '../src/db/types';
 import { useQuery } from '../src/state/data';
 import { useApp } from '../src/state/settings';
 import { useActions } from '../src/state/actions';
-import { centsToInput } from '../src/lib/money';
-import { currencyOf } from '../src/lib/money';
+import { centsToInput, currencyOf, parseAmount } from '../src/lib/money';
 import { todayISO } from '../src/lib/dates';
 import { errorMessage } from '../src/lib/validation';
-import { radius } from '../src/theme/theme';
+import { alpha, radius } from '../src/theme/theme';
+import { Icon } from '../src/ui/Icon';
 import { CategoryPicker } from '../src/ui/CategoryPicker';
 import { DateField } from '../src/ui/DateField';
 import { ModalScreen } from '../src/ui/Screen';
@@ -21,7 +21,7 @@ import { suggestCategory } from '../src/ai/categorize';
 export default function MovimientoModal() {
   const router = useRouter();
   const db = useSQLiteContext();
-  const { theme, settings, tap } = useApp();
+  const { theme, settings, tap, money } = useApp();
   const actions = useActions();
   const params = useLocalSearchParams<{ id?: string; tipo?: string }>();
   const editId = params.id ? Number(params.id) : undefined;
@@ -39,6 +39,8 @@ export default function MovimientoModal() {
   const [thinking, setThinking] = useState(false);
 
   const cats = useQuery((d) => listCategories(d, { includeArchived: true }), []);
+  const templates = useQuery(listTemplates, []);
+  const [tplMsg, setTplMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (!editId) return;
@@ -87,8 +89,7 @@ export default function MovimientoModal() {
     if (!stillValid) setCategoryId(null);
   };
 
-  const save = async () => {
-    setError(null);
+  const doSave = async () => {
     setBusy(true);
     try {
       await actions.saveTransaction({ id: editId, type, amount, categoryId, note, date });
@@ -101,6 +102,57 @@ export default function MovimientoModal() {
       setBusy(false);
     }
   };
+
+  const save = async () => {
+    setError(null);
+    // Si el gasto es muy superior a lo habitual en su categoría, se pide confirmación (sirve para cazar un cero de más).
+    const cents = parseAmount(amount);
+    if (type === 'expense' && categoryId !== null && cents !== null && cents > 0) {
+      try {
+        const odd = await unusualSpend(db, { categoryId, cents, excludeId: editId });
+        if (odd) {
+          const name = (cats.data ?? []).find((c) => c.id === categoryId)?.name ?? 'esta categoría';
+          Alert.alert(
+            'Gasto más alto de lo normal',
+            `${money(cents)} es ${odd.factor.toFixed(1).replace('.', ',')} veces tu gasto medio en ${name} (${money(odd.avgCents)}). ¿Está bien?`,
+            [
+              { text: 'Revisar', style: 'cancel' },
+              { text: 'Guardar así', onPress: () => void doSave() },
+            ]
+          );
+          return;
+        }
+      } catch {
+        // Si la comprobación falla, se guarda igualmente.
+      }
+    }
+    await doSave();
+  };
+
+  const applyTemplate = (t: { type: TxType; amountCents: number | null; categoryId: number; note: string }) => {
+    tap();
+    setType(t.type);
+    if (t.amountCents !== null) setAmount(centsToInput(t.amountCents));
+    setCategoryId(t.categoryId);
+    setNote(t.note);
+  };
+
+  const saveAsTemplate = async () => {
+    setTplMsg(null);
+    try {
+      await actions.saveTemplate({ name: note || (cats.data ?? []).find((c) => c.id === categoryId)?.name || '', type, amount, categoryId, note });
+      tap('success');
+      setTplMsg('Plantilla guardada.');
+    } catch (e) {
+      setTplMsg(errorMessage(e));
+    }
+  };
+
+  const removeTemplate = (id: number, name: string) =>
+    Alert.alert(`¿Borrar la plantilla "${name}"?`, undefined, [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: 'Borrar', style: 'destructive', onPress: () => actions.deleteTemplate(id).catch(() => {}) },
+    ]);
 
   const remove = () => {
     if (!editId) return;
@@ -132,6 +184,27 @@ export default function MovimientoModal() {
         </>
       }
     >
+      {!editId && (templates.data ?? []).length > 0 ? (
+        <View style={{ gap: 8 }}>
+          <Text variant="label" muted>Plantillas</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {(templates.data ?? []).map((t) => (
+              <Pressable
+                key={t.id}
+                onPress={() => applyTemplate(t)}
+                onLongPress={() => removeTemplate(t.id, t.name)}
+                accessibilityLabel={`Plantilla ${t.name}`}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, height: 36, borderRadius: 18, backgroundColor: alpha(t.categoryColor, 0.14), borderWidth: 1, borderColor: alpha(t.categoryColor, 0.4) }}
+              >
+                <Icon name={t.categoryIcon} size={16} color={t.categoryColor} />
+                <Text variant="small">{t.name}{t.amountCents !== null ? ` · ${money(t.amountCents)}` : ''}</Text>
+              </Pressable>
+            ))}
+          </View>
+          <Text variant="caption" faint>Mantén pulsada una para borrarla.</Text>
+        </View>
+      ) : null}
+
       <Segmented
         value={type}
         onChange={changeType}
@@ -176,6 +249,12 @@ export default function MovimientoModal() {
 
       <Field label="Nota (opcional)" value={note} onChangeText={setNote} placeholder="Ej. Compra semanal" maxLength={120} returnKeyType="done" />
       <DateField value={date} onChange={setDate} />
+      {!editId && categoryId !== null && amount.trim() !== '' ? (
+        <View style={{ gap: 6 }}>
+          <Text variant="small" color={theme.accentBright} onPress={saveAsTemplate}>Guardar como plantilla</Text>
+          {tplMsg ? <Text variant="caption" muted>{tplMsg}</Text> : null}
+        </View>
+      ) : null}
     </ModalScreen>
   );
 }

@@ -1,7 +1,7 @@
 import React from 'react';
 import { View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { getBalance, listGoals } from '../../src/db/repo';
+import { getBalance, listDebts, listGoals } from '../../src/db/repo';
 import { useQuery } from '../../src/state/data';
 import { useApp } from '../../src/state/settings';
 import { alpha } from '../../src/theme/theme';
@@ -15,7 +15,10 @@ import { Button, Card, EmptyState, ErrorNote, FadeIn, ProgressBar, Text } from '
 export default function Ahorros() {
   const router = useRouter();
   const { theme, money } = useApp();
-  const q = useQuery(async (db) => ({ goals: await listGoals(db), balance: await getBalance(db) }), []);
+  const q = useQuery(async (db) => ({ goals: await listGoals(db), balance: await getBalance(db), debts: await listDebts(db) }), []);
+  const openDebts = (q.data?.debts ?? []).filter((d) => d.paidCents < d.amountCents);
+  const owedToMe = openDebts.filter((d) => d.direction === 'owed_to_me').reduce((a, d) => a + d.amountCents - d.paidCents, 0);
+  const iOwe = openDebts.filter((d) => d.direction === 'i_owe').reduce((a, d) => a + d.amountCents - d.paidCents, 0);
   const goals = q.data?.goals ?? [];
   const active = goals.filter((g) => !g.completedAt);
   const saved = goals.reduce((a, g) => a + g.savedCents, 0);
@@ -82,6 +85,23 @@ export default function Ahorros() {
               })}
             </View>
           </>
+        ) : null}
+
+        {q.data ? (
+          <FadeIn delay={120}>
+            <Card onPress={() => router.push('/deudas')} style={{ marginTop: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <View style={{ width: 46, height: 46, borderRadius: 16, backgroundColor: theme.surface2, alignItems: 'center', justifyContent: 'center' }}>
+                <Icon name="handshake-outline" size={24} color={theme.accentBright} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text variant="heading">Deudas y préstamos</Text>
+                <Text variant="caption" muted numberOfLines={1}>
+                  {openDebts.length === 0 ? 'Apunta lo que te deben o debes' : `Te deben ${money(owedToMe, { round: true })} · Debes ${money(iOwe, { round: true })}`}
+                </Text>
+              </View>
+              <Icon name="chevron-right" size={22} color={theme.textFaint} />
+            </Card>
+          </FadeIn>
         ) : null}
       </Screen>
       <Fab label="Nuevo objetivo" onPress={() => router.push('/meta')} />

@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { useSQLiteContext } from 'expo-sqlite';
 import * as repo from '../db/repo';
 import type { TxInput } from '../db/repo';
-import type { TxType } from '../db/types';
+import type { DebtDirection, TxType } from '../db/types';
 import { useDataVersion } from './data';
 import { refreshWidget } from '../widget/refresh';
 
@@ -30,6 +30,12 @@ export function useActions() {
       deleteGoal: (id: number) => after(repo.deleteGoal(db, id)),
       addGoalEntry: (goalId: number, amount: string, mode: 'add' | 'withdraw') => after(repo.addGoalEntry(db, goalId, amount, mode)),
       deleteGoalEntry: (id: number) => after(repo.deleteGoalEntry(db, id)),
+      saveDebt: (i: { id?: number; person: string; direction: DebtDirection; amount: string; note: string; due: string | null }) => after(repo.saveDebt(db, i)),
+      deleteDebt: (id: number) => after(repo.deleteDebt(db, id)),
+      addDebtPayment: (debtId: number, amount: string) => after(repo.addDebtPayment(db, debtId, amount)),
+      deleteDebtPayment: (id: number) => after(repo.deleteDebtPayment(db, id)),
+      saveTemplate: (i: { name: string; type: TxType; amount: string; categoryId: number | null; note: string }) => after(repo.saveTemplate(db, i)),
+      deleteTemplate: (id: number) => after(repo.deleteTemplate(db, id)),
       wipeData: () => after(repo.wipeData(db)),
     };
   }, [db, bump]);
