@@ -85,12 +85,16 @@ const MIGRATIONS: string[][] = [
  * así que tiene que ser segura si se llama varias veces.
  */
 export async function migrate(db: SQLiteDatabase): Promise<void> {
-  await db.execAsync('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+  // busy_timeout: si la app y el widget abren la base a la vez, el segundo espera en vez de fallar.
+  await db.execAsync('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
   let version = row?.user_version ?? 0;
   if (version >= MIGRATIONS.length) return;
 
   await db.withExclusiveTransactionAsync(async (tx) => {
+    // Otro proceso pudo terminar la migración mientras esperábamos el bloqueo.
+    const cur = await tx.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
+    version = cur?.user_version ?? version;
     for (let v = version; v < MIGRATIONS.length; v++) {
       for (const sql of MIGRATIONS[v]) await tx.execAsync(sql);
       if (v === 0) {
