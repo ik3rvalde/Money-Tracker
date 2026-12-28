@@ -1,6 +1,8 @@
 import React, { useEffect } from 'react';
 import { View } from 'react-native';
-import { Stack } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
+import { useSQLiteContext } from 'expo-sqlite';
+import { countTransactions } from '../src/db/repo';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
 import * as NavigationBar from 'expo-navigation-bar';
@@ -21,7 +23,18 @@ SplashScreen.preventAutoHideAsync().catch(() => {});
 export const unstable_settings = { initialRouteName: '(tabs)' };
 
 function Shell() {
-  const { theme, ready } = useApp();
+  const { theme, ready, settings, update } = useApp();
+  const db = useSQLiteContext();
+  const router = useRouter();
+
+  // Primera vez: bienvenida. Quien ya tenía movimientos de antes no la ve.
+  useEffect(() => {
+    if (!ready || settings.onboarded) return;
+    countTransactions(db)
+      .then((n) => (n > 0 ? update({ onboarded: true }) : router.replace('/bienvenida')))
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, settings.onboarded]);
 
   useEffect(() => {
     if (ready) SplashScreen.hideAsync().catch(() => {});
@@ -39,6 +52,7 @@ function Shell() {
       <StatusBar style="light" />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.bg }, animation: 'fade_from_bottom' }}>
         <Stack.Screen name="(tabs)" options={{ animation: 'none' }} />
+        <Stack.Screen name="bienvenida" options={{ animation: 'fade', gestureEnabled: false }} />
         <Stack.Screen name="movimiento" options={modal} />
         <Stack.Screen name="presupuesto" options={modal} />
         <Stack.Screen name="meta" options={modal} />

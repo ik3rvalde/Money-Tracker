@@ -25,6 +25,7 @@ export const DEFAULT_SETTINGS: Settings = {
   accent: 'emerald',
   initialBalanceCents: 0,
   haptics: true,
+  onboarded: false,
 };
 
 export async function getSettings(db: SQLiteDatabase): Promise<Settings> {
@@ -37,6 +38,7 @@ export async function getSettings(db: SQLiteDatabase): Promise<Settings> {
     accent: m.get('accent') ?? DEFAULT_SETTINGS.accent,
     initialBalanceCents: Number.isFinite(initial) ? Math.trunc(initial) : 0,
     haptics: m.get('haptics') !== '0',
+    onboarded: m.get('onboarded') === '1',
   };
 }
 

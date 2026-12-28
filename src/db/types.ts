@@ -77,6 +77,7 @@ export interface Settings {
   accent: string;
   initialBalanceCents: number;
   haptics: boolean;
+  onboarded: boolean;
 }
 
 export interface MonthTotals {
