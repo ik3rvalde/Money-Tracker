@@ -15,7 +15,8 @@ import { radius } from '../src/theme/theme';
 import { CategoryPicker } from '../src/ui/CategoryPicker';
 import { DateField } from '../src/ui/DateField';
 import { ModalScreen } from '../src/ui/Screen';
-import { Button, Field, Segmented, Text } from '../src/ui/primitives';
+import { Button, Chip, Field, Segmented, Text } from '../src/ui/primitives';
+import { suggestCategory } from '../src/ai/categorize';
 
 export default function MovimientoModal() {
   const router = useRouter();
@@ -33,6 +34,9 @@ export default function MovimientoModal() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(!editId);
+
+  const [sugg, setSugg] = useState<{ id: number; name: string } | null>(null);
+  const [thinking, setThinking] = useState(false);
 
   const cats = useQuery((d) => listCategories(d, { includeArchived: true }), []);
 
@@ -55,6 +59,26 @@ export default function MovimientoModal() {
   }, [db, editId]);
 
   const available = (cats.data ?? []).filter((c) => c.type === type && (!c.archived || c.id === categoryId));
+  useEffect(() => {
+    setSugg(null);
+    if (editId || categoryId !== null || note.trim().length < 3 || available.length === 0) {
+      setThinking(false);
+      return;
+    }
+    let cancelled = false;
+    const t = setTimeout(() => {
+      setThinking(true);
+      suggestCategory(note, available)
+        .then((c) => !cancelled && setSugg(c ? { id: c.id, name: c.name } : null))
+        .finally(() => !cancelled && setThinking(false));
+    }, 900);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [note, type, categoryId, editId, cats.data]);
+
   const color = type === 'income' ? theme.income : theme.expense;
 
   const changeType = (t: TxType) => {
@@ -139,6 +163,14 @@ export default function MovimientoModal() {
       <View style={{ gap: 10 }}>
         <Text variant="label" muted>Categoría</Text>
         {cats.data ? <CategoryPicker categories={available} value={categoryId} onChange={setCategoryId} /> : null}
+        {sugg ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <Text variant="caption" muted>Sugerida:</Text>
+            <Chip label={sugg.name} icon="auto-fix" onPress={() => { setCategoryId(sugg.id); setSugg(null); }} />
+          </View>
+        ) : thinking ? (
+          <Text variant="caption" muted>Buscando categoría…</Text>
+        ) : null}
         <Text variant="small" color={theme.accentBright} onPress={() => router.push('/categorias')}>Gestionar categorías</Text>
       </View>
 

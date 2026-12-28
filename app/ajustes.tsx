@@ -11,6 +11,8 @@ import { ACCENTS, type AccentKey } from '../src/theme/theme';
 import { Icon } from '../src/ui/Icon';
 import { Screen } from '../src/ui/Screen';
 import { Toggle } from '../src/ui/extras';
+import { MODEL_SIZE_LABEL, deleteModel, downloadModel, isModelReady } from '../src/ai/model';
+import { unloadModel } from '../src/ai/categorize';
 import { Button, Card, Chip, Field, IconButton, PressScale, SectionTitle, Segmented, Text } from '../src/ui/primitives';
 
 function RowItem({ icon, title, hint, onPress, right }: { icon: string; title: string; hint?: string; onPress?: () => void; right?: React.ReactNode }) {
@@ -38,6 +40,33 @@ export default function Ajustes() {
   const [initial, setInitial] = useState(settings.initialBalanceCents ? centsToInput(settings.initialBalanceCents) : '');
   const [initialMsg, setInitialMsg] = useState<{ text: string; ok: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [aiReady, setAiReady] = useState<boolean | null>(null);
+  const [aiProgress, setAiProgress] = useState<number | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    isModelReady().then(setAiReady);
+  }, []);
+
+  const getModel = async () => {
+    setAiError(null);
+    setAiProgress(0);
+    try {
+      await downloadModel(setAiProgress);
+      setAiReady(true);
+      tap('success');
+    } catch (e) {
+      setAiError(errorMessage(e));
+    } finally {
+      setAiProgress(null);
+    }
+  };
+
+  const dropModel = async () => {
+    await unloadModel();
+    await deleteModel();
+    setAiReady(false);
+  };
 
   const saveInitial = async () => {
     const cents = initial.trim() === '' ? 0 : parseAmount(initial);
@@ -127,6 +156,26 @@ export default function Ajustes() {
       <SectionTitle title="Categorías" />
       <Card padded={false} style={{ paddingHorizontal: 16 }}>
         <RowItem icon="shape-outline" title="Gestionar categorías" hint="Crea, edita o archiva las de gastos e ingresos" onPress={() => router.push('/categorias')} />
+      </Card>
+
+      <SectionTitle title="IA en el móvil" />
+      <Card style={{ gap: 12 }}>
+        <Text variant="small" muted>Sugiere la categoría al escribir la nota de un movimiento. Funciona sin internet y tus datos no salen del teléfono. Se descarga una sola vez ({MODEL_SIZE_LABEL}); mejor con Wi-Fi.</Text>
+        {aiError ? <Text variant="small" color={theme.expense}>{aiError}</Text> : null}
+        {aiReady ? (
+          <>
+            <Text variant="small" color={theme.accentBright}>Modelo instalado</Text>
+            <Button label="Quitar el modelo" variant="danger" small onPress={dropModel} />
+          </>
+        ) : (
+          <Button
+            label={aiProgress !== null ? `Descargando… ${Math.round(aiProgress * 100)} %` : `Descargar modelo (${MODEL_SIZE_LABEL})`}
+            icon="download"
+            loading={aiProgress !== null}
+            disabled={aiReady === null}
+            onPress={getModel}
+          />
+        )}
       </Card>
 
       <SectionTitle title="Widget" />
