@@ -153,6 +153,8 @@ export default function Ajustes() {
             ))}
           </View>
         </View>
+        <RowItem icon="bell-outline" title="Avisos de presupuesto" hint="Al llegar al 80 % y al 100 % del límite" right={<Toggle value={settings.budgetAlerts} onChange={(v) => update({ budgetAlerts: v })} label="Avisos de presupuesto" />} />
+        <View style={{ height: 1, backgroundColor: theme.border }} />
         <RowItem icon="vibrate" title="Vibración al tocar" right={<Toggle value={settings.haptics} onChange={(v) => update({ haptics: v })} label="Vibración al tocar" />} />
       </Card>
 

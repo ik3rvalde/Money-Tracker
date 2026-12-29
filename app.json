@@ -2,7 +2,7 @@
   "expo": {
     "name": "Money Tracker",
     "slug": "money-tracker",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "orientation": "portrait",
     "scheme": "moneytracker",
     "userInterfaceStyle": "dark",
@@ -11,7 +11,7 @@
     "newArchEnabled": true,
     "android": {
       "package": "com.moneytracker.app",
-      "versionCode": 3,
+      "versionCode": 4,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#070908",
@@ -52,8 +52,50 @@
               "targetCellHeight": 2,
               "resizeMode": "horizontal|vertical",
               "updatePeriodMillis": 1800000
+            },
+            {
+              "name": "Today",
+              "label": "Money Tracker · Hoy",
+              "description": "Lo que llevas gastado hoy",
+              "minWidth": "110dp",
+              "minHeight": "110dp",
+              "targetCellWidth": 2,
+              "targetCellHeight": 2,
+              "resizeMode": "horizontal|vertical",
+              "updatePeriodMillis": 1800000
+            },
+            {
+              "name": "Budget",
+              "label": "Money Tracker · Presupuestos",
+              "description": "Tus presupuestos del mes",
+              "minWidth": "250dp",
+              "minHeight": "110dp",
+              "targetCellWidth": 4,
+              "targetCellHeight": 2,
+              "resizeMode": "horizontal|vertical",
+              "updatePeriodMillis": 1800000
             }
           ]
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#10B981"
+        }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Money Tracker usa el micrófono para dictar gastos.",
+          "speechRecognitionPermission": "Money Tracker usa el reconocimiento de voz para dictar gastos."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Money Tracker usa la cámara para fotografiar tickets.",
+          "photosPermission": false
         }
       ]
     ],

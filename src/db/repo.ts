@@ -31,6 +31,7 @@ export const DEFAULT_SETTINGS: Settings = {
   haptics: true,
   onboarded: false,
   roundupGoalId: 0,
+  budgetAlerts: true,
 };
 
 export async function getSettings(db: SQLiteDatabase): Promise<Settings> {
@@ -44,6 +45,7 @@ export async function getSettings(db: SQLiteDatabase): Promise<Settings> {
     initialBalanceCents: Number.isFinite(initial) ? Math.trunc(initial) : 0,
     haptics: m.get('haptics') !== '0',
     onboarded: m.get('onboarded') === '1',
+    budgetAlerts: m.get('budgetAlerts') !== '0',
     roundupGoalId: Number.isFinite(Number(m.get('roundupGoalId'))) ? Math.trunc(Number(m.get('roundupGoalId'))) : 0,
   };
 }
@@ -403,6 +405,36 @@ export async function saveBudget(db: SQLiteDatabase, categoryId: number | null, 
 
 export async function deleteBudget(db: SQLiteDatabase, categoryId: number): Promise<void> {
   await db.runAsync('DELETE FROM budgets WHERE category_id = ?', [categoryId]);
+}
+
+/**
+ * Mira si el presupuesto de la categoría acaba de llegar al 80 % o al 100 % este mes y todavía no se ha avisado de ese nivel.
+ * Devuelve el aviso a mostrar (y lo da por avisado) o null.
+ */
+export async function checkBudgetAlert(
+  db: SQLiteDatabase,
+  categoryId: number,
+  date: string
+): Promise<{ categoryName: string; level: 80 | 100; spentCents: number; limitCents: number } | null> {
+  const ym = date.slice(0, 7);
+  if (ym !== todayISO().slice(0, 7)) return null;
+  const b = await db.getFirstAsync<{ id: number; limitCents: number; name: string }>(
+    'SELECT b.id, b.limit_cents AS limitCents, c.name FROM budgets b JOIN categories c ON c.id = b.category_id WHERE b.category_id = ?',
+    [categoryId]
+  );
+  if (!b) return null;
+  const sp = await db.getFirstAsync<{ s: number | null }>(
+    `SELECT SUM(amount_cents) AS s FROM transactions WHERE category_id = ? AND type = 'expense' AND date >= ? AND date <= ?`,
+    [categoryId, monthStart(ym), monthEnd(ym)]
+  );
+  const spent = sp?.s ?? 0;
+  const level: 0 | 80 | 100 = spent >= b.limitCents ? 100 : spent * 5 >= b.limitCents * 4 ? 80 : 0;
+  if (level === 0) return null;
+  const key = `alert:${b.id}:${ym}`;
+  const prev = await db.getFirstAsync<{ value: string }>('SELECT value FROM settings WHERE key = ?', [key]);
+  if (prev && Number(prev.value) >= level) return null;
+  await db.runAsync('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', [key, String(level)]);
+  return { categoryName: b.name, level, spentCents: spent, limitCents: b.limitCents };
 }
 
 // ───────────────────────── Ahorros ─────────────────────────

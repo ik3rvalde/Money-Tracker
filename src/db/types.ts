@@ -80,6 +80,7 @@ export interface Settings {
   onboarded: boolean;
   /** Objetivo que recibe el redondeo de cada gasto; 0 = desactivado. */
   roundupGoalId: number;
+  budgetAlerts: boolean;
 }
 
 export interface MonthTotals {

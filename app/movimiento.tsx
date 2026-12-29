@@ -2,7 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { Alert, Pressable, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { getTransaction, listCategories, listTemplates, unusualSpend } from '../src/db/repo';
+import { checkBudgetAlert, getTransaction, listCategories, listTemplates, unusualSpend } from '../src/db/repo';
+import * as ImagePicker from 'expo-image-picker';
+import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-speech-recognition';
+import { extractTextFromImage, isSupported as ocrSupported } from 'expo-text-extractor';
+import { notifyBudget } from '../src/notify/budget';
+import { parseQuick, parseReceipt } from '../src/quick/parse';
 import type { TxType } from '../src/db/types';
 import { useQuery } from '../src/state/data';
 import { useApp } from '../src/state/settings';
@@ -41,6 +46,10 @@ export default function MovimientoModal() {
   const cats = useQuery((d) => listCategories(d, { includeArchived: true }), []);
   const templates = useQuery(listTemplates, []);
   const [tplMsg, setTplMsg] = useState<string | null>(null);
+  const [listening, setListening] = useState(false);
+  const [heard, setHeard] = useState<string | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [hint, setHint] = useState<string | null>(null);
 
   useEffect(() => {
     if (!editId) return;
@@ -94,6 +103,19 @@ export default function MovimientoModal() {
     try {
       await actions.saveTransaction({ id: editId, type, amount, categoryId, note, date });
       tap('success');
+      if (type === 'expense' && categoryId !== null && settings.budgetAlerts) {
+        try {
+          const al = await checkBudgetAlert(db, categoryId, date);
+          if (al) {
+            await notifyBudget(
+              al.level === 100 ? `Has superado el presupuesto de ${al.categoryName}` : `Presupuesto de ${al.categoryName} al 80 %`,
+              `Llevas ${money(al.spentCents)} de ${money(al.limitCents)} este mes.`
+            );
+          }
+        } catch {
+          // El aviso es un extra: el movimiento ya está guardado.
+        }
+      }
       router.back();
     } catch (e) {
       setError(errorMessage(e));
@@ -128,6 +150,101 @@ export default function MovimientoModal() {
     }
     await doSave();
   };
+
+  const fill = (q: { type: TxType; amountCents: number | null; date: string | null; note: string }) => {
+    setType(q.type);
+    if (q.amountCents !== null) setAmount(centsToInput(q.amountCents));
+    if (q.date) setDate(q.date);
+    setCategoryId(null);
+    setNote(q.note);
+  };
+
+  useSpeechRecognitionEvent('start', () => setListening(true));
+  useSpeechRecognitionEvent('end', () => setListening(false));
+  useSpeechRecognitionEvent('error', (e) => {
+    setListening(false);
+    if (e.error !== 'aborted' && e.error !== 'no-speech') setError('No se pudo usar el dictado. Comprueba el permiso del micrófono y que el móvil tenga reconocimiento de voz de Google.');
+  });
+  useSpeechRecognitionEvent('result', (e) => {
+    const text = e.results?.[0]?.transcript;
+    if (!text) return;
+    setHeard(text);
+    if (!e.isFinal) return;
+    const q = parseQuick(text);
+    if (q.amountCents === null) {
+      setError(`No he entendido la cantidad en «${text}». Prueba a decir, por ejemplo, «pizza 12,50».`);
+      return;
+    }
+    fill(q);
+    setHint('Revisa los datos antes de guardar.');
+  });
+
+  const dictate = async () => {
+    setError(null);
+    setHint(null);
+    if (listening) {
+      ExpoSpeechRecognitionModule.stop();
+      return;
+    }
+    try {
+      if (!ExpoSpeechRecognitionModule.isRecognitionAvailable()) {
+        setError('Este móvil no tiene reconocimiento de voz disponible.');
+        return;
+      }
+      const p = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
+      if (!p.granted) {
+        setError('Necesito permiso de micrófono para el dictado.');
+        return;
+      }
+      setHeard(null);
+      ExpoSpeechRecognitionModule.start({ lang: 'es-ES', interimResults: true, continuous: false });
+    } catch {
+      setError('No se pudo iniciar el dictado.');
+    }
+  };
+
+  const scanFrom = async (camera: boolean) => {
+    setError(null);
+    setHint(null);
+    try {
+      if (!ocrSupported) {
+        setError('Este móvil no puede leer tickets.');
+        return;
+      }
+      let res: ImagePicker.ImagePickerResult;
+      if (camera) {
+        const p = await ImagePicker.requestCameraPermissionsAsync();
+        if (!p.granted) {
+          setError('Necesito permiso de cámara para fotografiar el ticket.');
+          return;
+        }
+        res = await ImagePicker.launchCameraAsync({ quality: 0.8 });
+      } else {
+        res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
+      }
+      if (res.canceled || !res.assets[0]) return;
+      setScanning(true);
+      const lines = await extractTextFromImage(res.assets[0].uri);
+      const r = parseReceipt(lines);
+      if (r.amountCents === null) {
+        setError('No he podido leer el total del ticket. Prueba con otra foto, con más luz y el ticket plano.');
+        return;
+      }
+      fill({ type: 'expense', amountCents: r.amountCents, date: r.date, note: r.merchant ?? '' });
+      setHint(r.guessed ? 'No vi una línea de TOTAL clara: he puesto el importe más alto. Compruébalo.' : 'Revisa los datos antes de guardar.');
+    } catch {
+      setError('No se pudo leer el ticket. Inténtalo de nuevo.');
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const scan = () =>
+    Alert.alert('Escanear ticket', 'La lectura se hace en tu móvil.', [
+      { text: 'Hacer foto', onPress: () => void scanFrom(true) },
+      { text: 'Elegir de la galería', onPress: () => void scanFrom(false) },
+      { text: 'Cancelar', style: 'cancel' },
+    ]);
 
   const applyTemplate = (t: { type: TxType; amountCents: number | null; categoryId: number; note: string }) => {
     tap();
@@ -184,6 +301,17 @@ export default function MovimientoModal() {
         </>
       }
     >
+      {!editId ? (
+        <View style={{ gap: 8 }}>
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <Button label={listening ? 'Escuchando… toca para parar' : 'Dictar'} icon={listening ? 'stop-circle-outline' : 'microphone-outline'} variant="secondary" small onPress={dictate} style={{ flex: 1 }} />
+            <Button label="Escanear ticket" icon="camera-outline" variant="secondary" small onPress={scan} loading={scanning} style={{ flex: 1 }} />
+          </View>
+          {heard && listening ? <Text variant="caption" muted>«{heard}»</Text> : null}
+          {hint ? <Text variant="caption" color={theme.accentBright}>{hint}</Text> : null}
+        </View>
+      ) : null}
+
       {!editId && (templates.data ?? []).length > 0 ? (
         <View style={{ gap: 8 }}>
           <Text variant="label" muted>Plantillas</Text>
