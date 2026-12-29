@@ -36,7 +36,8 @@ async function read(db: SQLiteDatabase): Promise<WidgetData> {
 /** Abre la base de datos solo si no hay una conexión abierta (widget en segundo plano) y la cierra al terminar. */
 async function withDb<T>(db: SQLiteDatabase | undefined, fn: (d: SQLiteDatabase) => Promise<T>): Promise<T> {
   if (db) return fn(db);
-  const own = await openDatabaseAsync(DB_NAME);
+  // Conexión nueva e independiente: si se reutilizara la de la app, al soltarla se invalidaría y la app fallaría con "prepareAsync … NullPointerException".
+  const own = await openDatabaseAsync(DB_NAME, { useNewConnection: true });
   try {
     await migrate(own);
     return await fn(own);
